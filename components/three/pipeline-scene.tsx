@@ -32,6 +32,34 @@ const clamp01 = (v: number) => THREE.MathUtils.clamp(v, 0, 1);
 const easeOut = (x: number) => 1 - Math.pow(1 - x, 3);
 const easeOutBack = (x: number) => 1 + 2.70158 * Math.pow(x - 1, 3) + 1.70158 * Math.pow(x - 1, 2);
 
+/**
+ * The floor: a blueprint grid drawn as lines rather than a transparent sheet.
+ * A sheet would cover the whole stage and pay for every pixel twice; lines
+ * cost almost nothing and read sharper under the isometric camera.
+ */
+function Ground() {
+  const geometry = useMemo(() => {
+    const step = 1.4;
+    const half = 13;
+    const points: number[] = [];
+    for (let i = -half; i <= half; i++) {
+      const v = i * step;
+      points.push(-half * step, 0, v, half * step, 0, v);
+      points.push(v, 0, -half * step, v, 0, half * step);
+    }
+    const buffer = new THREE.BufferGeometry();
+    buffer.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+    return buffer;
+  }, []);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  return (
+    <lineSegments geometry={geometry} position={[0, -0.01, 0]} renderOrder={-1}>
+      <lineBasicMaterial color={BLUE} transparent opacity={0.16} depthWrite={false} toneMapped={false} />
+    </lineSegments>
+  );
+}
+
 /** Activation (0 → 1) of a station, shared by the parts that react to it. */
 type Activation = { current: number };
 
@@ -672,16 +700,40 @@ function Station({ index, progress }: { index: number; progress: Progress }) {
   const group = useRef<THREE.Group>(null);
   const top = useRef<THREE.MeshStandardMaterial>(null);
   const bar = useRef<THREE.MeshStandardMaterial>(null);
+  const ring = useRef<THREE.Mesh>(null);
+  const sweep = useRef<THREE.Mesh>(null);
+  // The moment the feature lands here, and what is left of it.
+  const landed = useRef(0);
+  const wasHere = useRef(false);
   const Prop = PROPS[index];
 
   const label = useMemo(() => makeLabel(String(index + 1).padStart(2, "0"), { size: 40, weight: 600, color: "#2563eb" }), [index]);
   useEffect(() => () => label.texture.dispose(), [label]);
 
-  useFrame(() => {
-    if (group.current) group.current.position.y = on.current * 0.12;
+  useFrame((_, delta) => {
+    const here = Math.abs(stationPosition(progress.current) - index) < 0.12;
+    if (here && !wasHere.current) landed.current = 1;
+    wasHere.current = here;
+    landed.current = Math.max(0, landed.current - delta * 0.9);
+
+    const pulse = landed.current;
+    const bounce = Math.sin(pulse * Math.PI) * 0.06;
+    if (group.current) group.current.position.y = on.current * 0.12 + bounce;
     top.current?.color.lerpColors(WHITE, BLUE_SOFT, on.current);
     bar.current?.color.lerpColors(SLATE, BLUE, on.current);
-    if (bar.current) bar.current.emissiveIntensity = on.current * 0.4;
+    if (bar.current) bar.current.emissiveIntensity = on.current * 0.4 + pulse * 0.6;
+
+    // A ring opens on the floor where the feature landed.
+    if (ring.current) {
+      const k = 1 - pulse;
+      ring.current.scale.setScalar(0.65 + k * 1.1);
+      (ring.current.material as THREE.MeshBasicMaterial).opacity = pulse * 0.38;
+    }
+    // And a line of light reads across the bench.
+    if (sweep.current) {
+      sweep.current.position.z = THREE.MathUtils.lerp(-1.3, 1.3, 1 - pulse);
+      (sweep.current.material as THREE.MeshBasicMaterial).opacity = Math.sin(pulse * Math.PI) * 0.5;
+    }
   });
 
   return (
@@ -698,6 +750,14 @@ function Station({ index, progress }: { index: number; progress: Progress }) {
         <Prop on={on} />
         <Badges index={index} on={on} />
       </group>
+      <mesh ref={ring} position={[0, 0.012, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[1.2, 1.28, 64]} />
+        <meshBasicMaterial color={BLUE} transparent opacity={0} depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh ref={sweep} position={[0, TOP + 0.012, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[2.9, 0.12]} />
+        <meshBasicMaterial color={BLUE} transparent opacity={0} depthWrite={false} toneMapped={false} />
+      </mesh>
       <mesh position={[0, 0.005, 2.42]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[0.36 * label.aspect, 0.36]} />
         <meshBasicMaterial map={label.texture} transparent depthWrite={false} />
@@ -758,17 +818,26 @@ function useTicketTextures() {
   return textures;
 }
 
+/** How far behind the ticket each smear trails, in frames. */
+const SMEARS = [3, 7, 12];
+
 function Scene({ progress }: { progress: Progress }) {
   const camera = useRef<THREE.OrthographicCamera>(null);
   const marker = useRef<THREE.Group>(null);
+  const tilt = useRef<THREE.Group>(null);
+  const spin = useRef<THREE.Group>(null);
   const card = useRef<THREE.MeshBasicMaterial>(null);
   const shell = useRef<THREE.Mesh>(null);
   const shellMaterial = useRef<THREE.MeshStandardMaterial>(null);
   const shadow = useRef<THREE.Group>(null);
   const trail = useRef<THREE.Mesh>(null);
+  const smears = useRef<THREE.Mesh[]>([]);
+  const history = useRef<number[]>([]);
   const smooth = useRef(0);
   const focus = useRef(stationX(0));
-  const stage = useRef(-1);
+  const pace = useRef(0);
+  const shownStage = useRef(-1);
+  const lastX = useRef(stationX(0));
   const tickets = useTicketTextures();
   const { size } = useThree();
 
@@ -784,16 +853,45 @@ function Scene({ progress }: { progress: Progress }) {
     const eased = f < 0.5 ? 4 * f * f * f : 1 - Math.pow(-2 * f + 2, 3) / 2;
     const x = THREE.MathUtils.lerp(stationX(from), stationX(Math.min(from + 1, STEPS - 1)), eased);
 
-    // The ticket's state is the step shown beside the stage.
-    const current = Math.min(STEPS - 1, Math.floor(smooth.current * STEPS));
-    if (current !== stage.current && card.current) {
-      stage.current = current;
-      card.current.map = tickets[current];
+    // How fast the feature is moving right now: everything else follows from it.
+    const velocity = (x - lastX.current) / Math.max(delta, 0.001);
+    lastX.current = x;
+    const speed = clamp01(Math.abs(velocity) / 9);
+    pace.current = damp(pace.current, speed, 7, delta);
+
+    // The ticket turns a full circle for every station it crosses, and swaps
+    // its state while it is edge-on: the change is seen, never a hard cut.
+    const turn = Math.PI * 2 * s;
+    const wanted = Math.min(STEPS - 1, Math.floor(smooth.current * STEPS));
+    const edgeOn = Math.abs(Math.cos(turn)) < 0.45;
+    if (card.current && wanted !== shownStage.current && (edgeOn || pace.current < 0.02)) {
+      shownStage.current = wanted;
+      card.current.map = tickets[wanted];
       card.current.needsUpdate = true;
+    }
+    if (spin.current) spin.current.rotation.y = turn;
+
+    // It leans into the move and stretches a little, like a thrown card.
+    if (tilt.current) {
+      tilt.current.rotation.z = THREE.MathUtils.clamp(-velocity * 0.016, -0.34, 0.34);
+      tilt.current.scale.set(1 + pace.current * 0.09, 1 - pace.current * 0.09, 1);
     }
 
     const hop = Math.sin(f * Math.PI) * 0.8;
-    if (marker.current) marker.current.position.set(x, 3.3 + hop + Math.sin(clock.elapsedTime * 2) * 0.04, 0.35);
+    const y = 3.3 + hop + Math.sin(clock.elapsedTime * 2) * 0.04;
+    if (marker.current) marker.current.position.set(x, y, 0.35);
+
+    // A short trail of where it just was, only while it is actually moving.
+    history.current.push(x);
+    if (history.current.length > 20) history.current.shift();
+    smears.current.forEach((mesh, i) => {
+      if (!mesh) return;
+      const past = history.current[history.current.length - 1 - SMEARS[i]] ?? x;
+      mesh.position.set(past, y - hop * 0.12, 0.35);
+      mesh.scale.setScalar(1 - i * 0.16);
+      (mesh.material as THREE.MeshBasicMaterial).opacity = pace.current * (0.3 - i * 0.08);
+    });
+
     if (shadow.current) {
       shadow.current.position.x = x;
       shadow.current.scale.setScalar(1 - hop * 0.35);
@@ -808,15 +906,18 @@ function Scene({ progress }: { progress: Progress }) {
       trail.current.position.x = first + length / 2;
     }
 
-    // The camera travels with the feature, staying clear of the ends.
-    // About one and a half stations across: the active one reads clearly.
-    const zoom = Math.min(size.width / 5.8, size.height / 4.9);
+    // The camera travels with the feature, staying clear of the ends. It gives
+    // a little ground while the feature flies, closes back in on arrival, and
+    // looks slightly ahead of the move rather than straight at it.
+    const base = Math.min(size.width / 5.8, size.height / 4.9);
+    const zoom = base * (1 - pace.current * 0.06);
     const visible = size.width / zoom;
     const margin = Math.min(visible * 0.26, (last - first) / 2);
-    focus.current = damp(focus.current, THREE.MathUtils.clamp(x, first + margin, last - margin), 4, delta);
+    const lead = THREE.MathUtils.clamp(x + velocity * 0.05, first + margin, last - margin);
+    focus.current = damp(focus.current, lead, 4, delta);
     if (camera.current) {
       camera.current.zoom = zoom;
-      target.set(focus.current * 0.72, 2.05, -focus.current * 0.72);
+      target.set(focus.current * 0.72, 2.05 + pace.current * 0.18, -focus.current * 0.72);
       camera.current.position.copy(target).add(ISO);
       camera.current.lookAt(target);
       camera.current.updateProjectionMatrix();
@@ -829,6 +930,7 @@ function Scene({ progress }: { progress: Progress }) {
       <StudioLights intensity={1.2} />
       {/* +45° lays the row of stations across the screen for the isometric camera. */}
       <group rotation={[0, Math.PI / 4, 0]}>
+        <Ground />
         <mesh position={[0, 0.02, 1.9]}>
           <boxGeometry args={[last - first, 0.03, 0.08]} />
           <meshStandardMaterial color="#e2e8f0" />
@@ -846,19 +948,42 @@ function Scene({ progress }: { progress: Progress }) {
           <BlobShadow size={1.3} opacity={0.45} position={[0, 0, 0]} />
         </group>
 
+        {/* What the feature leaves behind while it travels. */}
+        {SMEARS.map((_, i) => (
+          <mesh
+            key={i}
+            ref={(mesh) => {
+              if (mesh) smears.current[i] = mesh;
+            }}
+            position={[first, 3.3, 0.35]}
+          >
+            <planeGeometry args={[1.3, 0.84]} />
+            <meshBasicMaterial color={BLUE} transparent opacity={0} depthWrite={false} toneMapped={false} />
+          </mesh>
+        ))}
+
         <group ref={marker} position={[first, 3.3, 0.35]}>
           <Billboard>
-            <mesh ref={shell} position={[0, 0, -0.14]}>
-              <boxGeometry args={[1.5, 1.04, 0.2]} />
-              <meshStandardMaterial ref={shellMaterial} color={DOCKER} transparent opacity={0} depthWrite={false} />
-            </mesh>
-            <RoundedBox args={[1.3, 0.84, 0.06]} radius={0.05} smoothness={3}>
-              <meshStandardMaterial color="#ffffff" roughness={0.4} />
-            </RoundedBox>
-            <mesh position={[0, 0, 0.031]}>
-              <planeGeometry args={[1.22, 0.772]} />
-              <meshBasicMaterial ref={card} map={tickets[0]} toneMapped={false} />
-            </mesh>
+            <group ref={tilt}>
+              <mesh ref={shell} position={[0, 0, -0.14]}>
+                <boxGeometry args={[1.5, 1.04, 0.2]} />
+                <meshStandardMaterial ref={shellMaterial} color={DOCKER} transparent opacity={0} depthWrite={false} />
+              </mesh>
+              <group ref={spin}>
+                <RoundedBox args={[1.3, 0.84, 0.06]} radius={0.05} smoothness={3}>
+                  <meshStandardMaterial color="#ffffff" roughness={0.4} />
+                </RoundedBox>
+                <mesh position={[0, 0, 0.031]}>
+                  <planeGeometry args={[1.22, 0.772]} />
+                  <meshBasicMaterial ref={card} map={tickets[0]} toneMapped={false} />
+                </mesh>
+                {/* The back of the card, so the turn reads from both sides. */}
+                <mesh position={[0, 0, -0.031]} rotation={[0, Math.PI, 0]}>
+                  <planeGeometry args={[1.22, 0.772]} />
+                  <meshBasicMaterial color="#eef4fe" toneMapped={false} />
+                </mesh>
+              </group>
+            </group>
           </Billboard>
         </group>
       </group>
