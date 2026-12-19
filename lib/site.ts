@@ -14,6 +14,10 @@ export const site = {
     fr: "/cv/Nossair-Sedki-CV-FR.pdf",
     en: "/cv/Nossair-Sedki-CV-EN.pdf",
   },
+  /** A client shop in production: storefront and its back office. */
+  aureya: {
+    url: "https://www.aureyachic.com/",
+  },
   metaAds: {
     demo: "https://meta-ads-report-studio.vercel.app/",
     repo: "https://github.com/nossairsd/meta-ads-report-studio",

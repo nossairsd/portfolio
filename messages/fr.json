@@ -365,6 +365,38 @@
       "shotOverview": "Vue agence de Meta Ads Report Studio",
       "shotClient": "Page client de Meta Ads Report Studio"
     },
+    "aureya": {
+      "eyebrow": "Projet client",
+      "year": "2026",
+      "live": "En ligne",
+      "name": "Aureya Chic",
+      "tagline": "Boutique en ligne et back-office d'une marque marocaine",
+      "summary": "Sacs artisanaux et accessoires dorés, vendus partout au Maroc. J'ai livré les deux moitiés : la boutique que voient les clientes, et le back-office avec lequel la marque la pilote tous les jours.",
+      "storefrontTitle": "La boutique",
+      "storefront": [
+        "Catalogue, packs et recherche",
+        "Commande en quelques clics, paiement à la livraison",
+        "Livraison partout au Maroc"
+      ],
+      "dashboardTitle": "Le back-office",
+      "dashboard": [
+        "Commandes suivies jusqu'à la livraison",
+        "Stock à jour à chaque vente",
+        "Produits, prix et photos gérés sans développeur"
+      ],
+      "stackLabel": "Stack",
+      "stack": [
+        "Next.js",
+        "TypeScript",
+        "Tailwind CSS",
+        "PostgreSQL",
+        "Prisma",
+        "Vercel"
+      ],
+      "visit": "Voir la boutique",
+      "domain": "aureyachic.com",
+      "note": "Back-office privé : il gère les commandes réelles de la marque."
+    },
     "othersTitle": "Autres réalisations",
     "confidential": "Code confidentiel",
     "result": "Résultat",

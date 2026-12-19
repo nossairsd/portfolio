@@ -45,6 +45,7 @@ const MARKS = {
   "OAuth 2.0": "logos:oauth",
   SAP: "logos:sap",
   Jira: "logos:jira",
+  Vercel: "logos:vercel-icon",
   // Microsoft does not license its product marks to open icon sets: the
   // company mark stands in until an official file is dropped in public/logos.
   "Microsoft Graph": "logos:microsoft-icon",

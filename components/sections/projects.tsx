@@ -5,7 +5,9 @@ import { ArchDiagram, PROJECT_ARCHITECTURES } from "@/components/ui/arch-diagram
 import { SectionHeading } from "@/components/ui/section-heading";
 import { SpotlightCard } from "@/components/ui/spotlight-card";
 import { Tag } from "@/components/ui/tag";
+import { site } from "@/lib/site";
 import { FeaturedProject, type Chapter } from "./featured-project";
+import { ClientStore, type ClientStoreLabels } from "./projects/client-store";
 
 type OtherProject = {
   id: string;
@@ -44,6 +46,8 @@ export async function Projects() {
           caseStudy: t("metaAds.caseStudy"),
         }}
       />
+
+      <ClientStore url={site.aureya.url} labels={t.raw("aureya") as ClientStoreLabels} />
 
       <div className="container-page pb-24 md:pb-32">
         <FadeIn className="mb-8 flex items-center gap-4">
